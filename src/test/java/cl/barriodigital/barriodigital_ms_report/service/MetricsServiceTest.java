@@ -17,20 +17,24 @@ import org.mockito.ArgumentCaptor;
 import cl.barriodigital.barriodigital_ms_report.dto.RequestEvent;
 import cl.barriodigital.barriodigital_ms_report.entity.ProcedureMetric;
 import cl.barriodigital.barriodigital_ms_report.entity.ProcessedEvent;
+import cl.barriodigital.barriodigital_ms_report.entity.RequestLifecycle;
 import cl.barriodigital.barriodigital_ms_report.repository.ProcedureMetricRepository;
 import cl.barriodigital.barriodigital_ms_report.repository.ProcessedEventRepository;
+import cl.barriodigital.barriodigital_ms_report.repository.RequestLifecycleRepository;
 
 class MetricsServiceTest {
 
     private ProcedureMetricRepository metrics;
     private ProcessedEventRepository processed;
+    private RequestLifecycleRepository lifecycles;
     private MetricsService service;
 
     @BeforeEach
     void setUp() {
         metrics = mock(ProcedureMetricRepository.class);
         processed = mock(ProcessedEventRepository.class);
-        service = new MetricsService(metrics, processed);
+        lifecycles = mock(RequestLifecycleRepository.class);
+        service = new MetricsService(metrics, processed, lifecycles);
         when(metrics.findByActionName(anyString())).thenReturn(Optional.empty());
     }
 
@@ -113,5 +117,60 @@ class MetricsServiceTest {
         assertThat(service.apply(event("e1", "OTRO", "Poda", "INGRESADO"))).isTrue();
 
         verify(metrics, never()).save(any());
+    }
+
+    private static RequestEvent lifecycleEvent(String id, String type, String status, String occurredAt) {
+        RequestEvent event = event(id, type, "Poda de árbol", status);
+        event.setRequestId(7L);
+        event.setOccurredAt(occurredAt);
+        return event;
+    }
+
+    private RequestLifecycle savedLifecycle() {
+        ArgumentCaptor<RequestLifecycle> captor = ArgumentCaptor.forClass(RequestLifecycle.class);
+        verify(lifecycles).save(captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
+    void elIngresoCreaElCicloDeVidaConSuHora() {
+        service.apply(lifecycleEvent("e1", RequestEvent.CREATED, "INGRESADO", "2026-11-28T14:30:00Z"));
+
+        RequestLifecycle lifecycle = savedLifecycle();
+        assertThat(lifecycle.getRequestId()).isEqualTo(7L);
+        assertThat(lifecycle.getProcedureName()).isEqualTo("Poda de árbol");
+        assertThat(lifecycle.getStatus()).isEqualTo("INGRESADO");
+        assertThat(lifecycle.getCreatedAt()).isEqualTo(java.time.Instant.parse("2026-11-28T14:30:00Z"));
+        assertThat(lifecycle.getClosedAt()).isNull();
+    }
+
+    @Test
+    void resolverCierraElCicloDeVida() {
+        RequestLifecycle existing = new RequestLifecycle();
+        existing.setRequestId(7L);
+        existing.setStatus("EN_TERRENO");
+        existing.setCreatedAt(java.time.Instant.parse("2026-11-28T14:30:00Z"));
+        when(lifecycles.findById(7L)).thenReturn(Optional.of(existing));
+
+        service.apply(lifecycleEvent("e2", RequestEvent.STATUS_CHANGED, "RESUELTO", "2026-11-28T16:00:00Z"));
+
+        RequestLifecycle lifecycle = savedLifecycle();
+        assertThat(lifecycle.getStatus()).isEqualTo("RESUELTO");
+        assertThat(lifecycle.getClosedAt()).isEqualTo(java.time.Instant.parse("2026-11-28T16:00:00Z"));
+        assertThat(lifecycle.getCreatedAt()).isEqualTo(java.time.Instant.parse("2026-11-28T14:30:00Z"));
+    }
+
+    @Test
+    void unEventoSinIdDeSolicitudNoTocaElCicloDeVida() {
+        service.apply(event("e3", RequestEvent.CREATED, "Poda de árbol", "INGRESADO"));
+
+        verify(lifecycles, never()).save(any(RequestLifecycle.class));
+    }
+
+    @Test
+    void unaFechaInvalidaNoRompeElConteo() {
+        assertThat(service.apply(lifecycleEvent("e4", RequestEvent.CREATED, "INGRESADO", "no-es-fecha"))).isTrue();
+
+        assertThat(savedLifecycle().getCreatedAt()).isNotNull();
     }
 }

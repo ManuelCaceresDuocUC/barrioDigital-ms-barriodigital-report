@@ -1,15 +1,19 @@
 package cl.barriodigital.barriodigital_ms_report.service;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import cl.barriodigital.barriodigital_ms_report.dto.RequestEvent;
 import cl.barriodigital.barriodigital_ms_report.entity.ProcedureMetric;
+import cl.barriodigital.barriodigital_ms_report.entity.RequestLifecycle;
 import cl.barriodigital.barriodigital_ms_report.entity.ProcessedEvent;
 import cl.barriodigital.barriodigital_ms_report.repository.ProcedureMetricRepository;
 import cl.barriodigital.barriodigital_ms_report.repository.ProcessedEventRepository;
+import cl.barriodigital.barriodigital_ms_report.repository.RequestLifecycleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -28,6 +32,7 @@ public class MetricsService {
 
     private final ProcedureMetricRepository metrics;
     private final ProcessedEventRepository processed;
+    private final RequestLifecycleRepository lifecycles;
 
     /** @return true si el evento se contó; false si estaba repetido o no es válido */
     @Transactional
@@ -52,6 +57,7 @@ public class MetricsService {
             log.warn("Tipo de evento desconocido '{}': se ignora", event.getEventType());
         }
 
+        trackLifecycle(event);
         processed.save(new ProcessedEvent(event.getEventId(), LocalDateTime.now()));
         return true;
     }
@@ -67,6 +73,46 @@ public class MetricsService {
             metrics.save(metric);
         }
         // Los estados intermedios (ADMITIDO, EN_GESTION, EN_TERRENO) no cambian estas métricas.
+    }
+
+    /** Mantiene el ciclo de vida de la solicitud (ingreso, estado y cierre) para el panel de operaciones. */
+    private void trackLifecycle(RequestEvent event) {
+        if (event.getRequestId() == null) {
+            return;
+        }
+        Instant at = occurredAt(event);
+        RequestLifecycle lifecycle = lifecycles.findById(event.getRequestId()).orElseGet(() -> {
+            RequestLifecycle created = new RequestLifecycle();
+            created.setRequestId(event.getRequestId());
+            return created;
+        });
+        if (lifecycle.getProcedureName() == null && hasText(event.getProcedureType())) {
+            lifecycle.setProcedureName(event.getProcedureType().trim());
+        }
+        if (lifecycle.getCreatedAt() == null) {
+            lifecycle.setCreatedAt(at);
+        }
+        if (RequestEvent.CREATED.equals(event.getEventType())) {
+            if (lifecycle.getStatus() == null) {
+                lifecycle.setStatus("INGRESADO");
+            }
+        } else if (RequestEvent.STATUS_CHANGED.equals(event.getEventType()) && hasText(event.getStatus())) {
+            lifecycle.setStatus(event.getStatus());
+            if (RESOLVED.equals(event.getStatus()) || REJECTED.equals(event.getStatus())) {
+                lifecycle.setClosedAt(at);
+            } else {
+                lifecycle.setClosedAt(null);
+            }
+        }
+        lifecycles.save(lifecycle);
+    }
+
+    private static Instant occurredAt(RequestEvent event) {
+        try {
+            return hasText(event.getOccurredAt()) ? Instant.parse(event.getOccurredAt()) : Instant.now();
+        } catch (DateTimeParseException ex) {
+            return Instant.now();
+        }
     }
 
     private ProcedureMetric metricFor(String procedure) {
