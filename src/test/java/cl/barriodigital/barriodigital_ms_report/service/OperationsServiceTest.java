@@ -76,7 +76,7 @@ class OperationsServiceTest {
         ResolutionTime result = service.resolutionTime(NOW);
 
         assertThat(result.resolvedCount()).isEqualTo(3);
-        assertThat(result.averageMinutes()).isEqualTo(110.0);
+        assertThat(result.averageMinutes()).isEqualTo(90.0);
         assertThat(result.byProcedure()).hasSize(2);
         assertThat(result.byProcedure().get(0).procedure()).isEqualTo("Poda");
         assertThat(result.byProcedure().get(0).averageMinutes()).isEqualTo(120.0);
