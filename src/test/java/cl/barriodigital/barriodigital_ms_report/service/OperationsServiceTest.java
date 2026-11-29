@@ -66,10 +66,12 @@ class OperationsServiceTest {
 
     @Test
     void elTiempoDeResolucionSeAgrupaPorTramiteYOrdenaDelMasLento() {
-        when(lifecycles.findResolvedSince(any())).thenReturn(List.of(
+        // Los mocks se arman antes: crear uno dentro de thenReturn(...) deja un stubbing a medias.
+        List<ResolvedRequest> rows = List.of(
                 resolved("Poda", "2026-11-28T10:00:00Z", "2026-11-28T11:00:00Z"),
                 resolved("Poda", "2026-11-28T10:00:00Z", "2026-11-28T13:00:00Z"),
-                resolved("Luminaria", "2026-11-28T10:00:00Z", "2026-11-28T10:30:00Z")));
+                resolved("Luminaria", "2026-11-28T10:00:00Z", "2026-11-28T10:30:00Z"));
+        when(lifecycles.findResolvedSince(any())).thenReturn(rows);
 
         ResolutionTime result = service.resolutionTime(NOW);
 
@@ -83,8 +85,9 @@ class OperationsServiceTest {
 
     @Test
     void losEstadosActivosIncluyenCerosYDescartanLosFinales() {
-        when(lifecycles.countByStatus()).thenReturn(List.of(
-                count("ADMITIDO", 4), count("EN_TERRENO", 2), count("RESUELTO", 50), count("RECHAZADO", 3)));
+        List<StatusCount> rows = List.of(
+                count("ADMITIDO", 4), count("EN_TERRENO", 2), count("RESUELTO", 50), count("RECHAZADO", 3));
+        when(lifecycles.countByStatus()).thenReturn(rows);
 
         List<ActiveStatus> result = service.activeStatuses();
 
